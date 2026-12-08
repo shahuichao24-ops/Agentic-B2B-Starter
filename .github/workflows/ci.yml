@@ -30,10 +30,12 @@ jobs:
           enable-cache: true
           cache-dependency-glob: backend/pyproject.toml
 
+      # --python 必须显式指定：runner 上 VIRTUAL_ENV 已被指向仓库根目录的 .venv，
+      # 裸跑 `uv pip install` 会把包装进那个空壳，而测试用的是 backend/.venv。
       - name: Install dependencies
         run: |
-          uv venv --python 3.12
-          uv pip install -e ".[dev]"
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python -e ".[dev]"
 
       - name: Run pytest
         run: .venv/bin/python -m pytest -v
