@@ -1,5 +1,7 @@
 from typing import Optional
 from sqlmodel import Session, select, func
+from sqlalchemy import update
+from app.core.tenant import get_current_tenant
 from app.models.supplier import Supplier, SupplierCreate, SupplierUpdate, SupplierReview, SupplierStatus
 from app.schemas.common import PaginationParams, PaginatedData
 from app.models.base import utc_now
@@ -47,17 +49,31 @@ class SupplierService:
         return session.exec(query).first()
 
     @staticmethod
-    def get_by_credit_code(session: Session, credit_code: str, include_deleted: bool = False) -> Optional[Supplier]:
-        """根据信用代码查询当前租户下的服务商（支持穿透已归档/已删除数据）"""
+    def check_duplicate_or_archived(session: Session, credit_code: str) -> Optional[dict]:
+        """
+        Core 表级直查统一社会信用代码是否已存在或已归档：
+        通过 session.connection() 执行底层 Core 表级查询，彻底穿透 ORM Hook 过滤，直接核验物理表。
+        """
+        table = Supplier.__table__
+        curr_tenant = get_current_tenant()
+        stmt = (
+            select(table.c.id, table.c.name, table.c.credit_code, table.c.is_deleted, table.c.tenant_id)
+            .where(table.c.credit_code == credit_code, table.c.tenant_id == curr_tenant)
+        )
+        row = session.connection().execute(stmt).mappings().first()
+        return dict(row) if row else None
+
+    @staticmethod
+    def get_by_credit_code(session: Session, credit_code: str) -> Optional[Supplier]:
+        """根据信用代码查询当前租户下的服务商（遵循 ORM Hook 默认过滤）"""
         query = select(Supplier).where(Supplier.credit_code == credit_code)
-        if include_deleted:
-            query = query.execution_options(include_deleted=True)
         return session.exec(query).first()
 
     @staticmethod
     def create(session: Session, data: SupplierCreate) -> Supplier:
         """创建服务商"""
         supplier = Supplier.model_validate(data)
+        supplier.tenant_id = get_current_tenant()
         supplier.status = SupplierStatus.PENDING
         session.add(supplier)
         session.commit()
@@ -85,11 +101,33 @@ class SupplierService:
         return True
 
     @staticmethod
-    def restore(session: Session, supplier: Supplier) -> Supplier:
-        """从回收站恢复服务商"""
-        supplier.is_deleted = False
-        supplier.updated_at = utc_now()
-        session.add(supplier)
+    def restore_by_id(session: Session, supplier_id: int) -> Optional[Supplier]:
+        """
+        Core 表级直查并恢复已被软删除的服务商：
+        1. Core 表级直查核验：确保在当前租户下存在且已软删除；
+        2. Core 表级 update 物理置回 is_deleted = False；
+        3. 恢复后使用标准 ORM 查询装载并返回模型对象。
+        """
+        table = Supplier.__table__
+        curr_tenant = get_current_tenant()
+        stmt = (
+            select(table.c.id, table.c.is_deleted)
+            .where(table.c.id == supplier_id, table.c.tenant_id == curr_tenant)
+        )
+        row = session.connection().execute(stmt).mappings().first()
+        if not row or not row["is_deleted"]:
+            return None
+
+        upd = (
+            update(table)
+            .where(table.c.id == supplier_id, table.c.tenant_id == curr_tenant)
+            .values(is_deleted=False, updated_at=utc_now())
+        )
+        session.connection().execute(upd)
         session.commit()
-        session.refresh(supplier)
-        return supplier
+        return session.exec(select(Supplier).where(Supplier.id == supplier_id)).first()
+
+    @staticmethod
+    def restore(session: Session, supplier: Supplier) -> Supplier:
+        """从回收站恢复服务商（实例方式）"""
+        return SupplierService.restore_by_id(session, supplier.id) or supplier

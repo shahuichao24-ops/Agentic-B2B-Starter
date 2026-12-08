@@ -1,4 +1,5 @@
 import {
+  Building2,
   Construction,
   LayoutDashboard,
   Monitor,
@@ -51,6 +52,11 @@ export const sidebarData: SidebarData = {
     {
       title: 'General',
       items: [
+        {
+          title: '服务商准入',
+          url: '/suppliers',
+          icon: Building2,
+        },
         {
           title: 'Dashboard',
           url: '/',

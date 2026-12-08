@@ -1,6 +1,6 @@
 from sqlmodel import SQLModel, create_engine, Session, select
 from typing import Generator
-from sqlalchemy import event, and_
+from sqlalchemy import event, and_, bindparam
 from sqlalchemy.orm import with_loader_criteria
 from app.core.config import settings
 from app.core.tenant import get_current_tenant
@@ -18,38 +18,29 @@ engine = create_engine(
 @event.listens_for(Session, "do_orm_execute")
 def _auto_tenant_and_soft_delete_filter(execute_state):
     """
-    会话级多租户与软删除自动过滤 Hook：
-    对所有继承 BaseModel 的数据表，默认在底层注入当前请求的 tenant_id 与 is_deleted == False 过滤。
-    支持在查询时通过 .execution_options(include_deleted=True) 或 (skip_tenant_filter=True) 精确控制。
+    会话级多租户与软删除自动过滤 Hook（物理防呆安全底座）：
+    仅对常规 ORM 实体查询注入纯静态过滤结构：
+    cls.tenant_id == bindparam("current_tenant_id") 且 cls.is_deleted == False。
+    不再使用任何请求参数或 execution_options 动态决定或改变 WHERE 结构，彻底杜绝查询编译缓存穿透与串车。
+    如需穿透软删除（如 restore 恢复或已归档状态核验），必须显式改走 Core 表级直查。
     """
-    if execute_state.is_select and not execute_state.is_column_load:
-        skip_tenant = execute_state.execution_options.get("skip_tenant_filter", False)
-        include_deleted = execute_state.execution_options.get("include_deleted", False)
-
-        if skip_tenant and include_deleted:
-            return
-
+    if execute_state.is_select and not execute_state.is_column_load and execute_state.is_orm_statement:
         curr_tenant = get_current_tenant()
-        opts = []
-        for model in BaseModel.__subclasses__():
-            if getattr(model, "__tablename__", None):
-                def make_criteria(cls):
-                    conditions = []
-                    if not skip_tenant:
-                        conditions.append(cls.tenant_id == curr_tenant)
-                    if not include_deleted:
-                        conditions.append(cls.is_deleted == False)
-                    return and_(*conditions) if conditions else True
-
-                opts.append(
-                    with_loader_criteria(
-                        model,
-                        make_criteria,
-                        track_closure_variables=False
-                    )
-                )
+        opts = [
+            with_loader_criteria(
+                model,
+                lambda cls: and_(cls.tenant_id == bindparam("current_tenant_id"), cls.is_deleted == False),
+                include_aliases=True
+            )
+            for model in BaseModel.__subclasses__()
+            if getattr(model, "__tablename__", None)
+        ]
         if opts:
-            execute_state.statement = execute_state.statement.options(*opts)
+            execute_state.statement = (
+                execute_state.statement
+                .options(*opts)
+                .params(current_tenant_id=curr_tenant)
+            )
 
 def get_session() -> Generator[Session, None, None]:
     """FastAPI 依赖注入 Session"""

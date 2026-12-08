@@ -10,7 +10,14 @@
 [![shadcn/ui](https://img.shields.io/badge/shadcn%2Fui-Radix-black)](https://ui.shadcn.com/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi)](https://fastapi.tiangolo.com/)
 [![SQLModel](https://img.shields.io/badge/SQLModel-Pydantic%20v2-orange)](https://sqlmodel.tiangolo.com/)
+[![CI](https://github.com/shahuichao24-ops/Agentic-B2B-Starter/actions/workflows/ci.yml/badge.svg)](https://github.com/shahuichao24-ops/Agentic-B2B-Starter/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+---
+
+## 🖥️ Live Preview (Suppliers Onboarding Reference)
+
+![Suppliers Onboarding Page](docs/screenshots/suppliers-list.png)
 
 ---
 

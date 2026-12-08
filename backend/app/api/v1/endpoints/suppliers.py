@@ -41,9 +41,10 @@ def create_supplier(
     data: SupplierCreate,
     session: Session = Depends(get_session)
 ):
-    existing = SupplierService.get_by_credit_code(session, data.credit_code, include_deleted=True)
+    # 改走 Core 表级直查：穿透软删除状态，核验当前租户下的全量记录
+    existing = SupplierService.check_duplicate_or_archived(session, data.credit_code)
     if existing:
-        if existing.is_deleted:
+        if existing["is_deleted"]:
             return error_response(message=f"统一社会信用代码 {data.credit_code} 处于已归档状态，可调用恢复接口重新激活", code=400)
         return error_response(message=f"统一社会信用代码 {data.credit_code} 已存在，请勿重复录入", code=400)
 
@@ -109,10 +110,9 @@ def restore_supplier(
     supplier_id: int = Path(..., description="服务商主键 ID"),
     session: Session = Depends(get_session)
 ):
-    query = select(Supplier).where(Supplier.id == supplier_id).execution_options(include_deleted=True)
-    supplier = session.exec(query).first()
-    if not supplier or not supplier.is_deleted:
+    # 改走 Core 表级直查并恢复
+    restored = SupplierService.restore_by_id(session, supplier_id)
+    if not restored:
         return error_response(message="未找到处于已删除状态的服务商", code=404)
-    
-    restored = SupplierService.restore(session, supplier)
+
     return success_response(data=restored, message="服务商已成功恢复")
